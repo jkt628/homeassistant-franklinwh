@@ -2,7 +2,7 @@
 
 import franklinwh
 import franklinwh_direct_or_cloud
-import httpx
+import httpx2 as httpx
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.httpx_client import (
