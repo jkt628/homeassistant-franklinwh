@@ -22,6 +22,8 @@ from .const import (
     SERVICE_GET_MESSAGES,
     SERVICE_SET_BATTERY_RESERVE,
     SERVICE_SET_OPERATION_MODE,
+    TYPE_ACCOUNT,
+    TYPE_GATEWAY,
 )
 from .coordinator import FranklinWHCoordinator
 
@@ -42,16 +44,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     for sub in entry.subentries.values():
         assert sub.unique_id is not None
-        gateway_id = sub.unique_id
-        direct_host = entry.options.get(gateway_id)
-        # Create coordinator
-        coordinator = FranklinWHCoordinator(
-            hass=hass,
-            username=username,
-            password=password,
-            gateway_id=gateway_id,
-            direct_host=direct_host,
-        )
+
+        if sub.subentry_type == TYPE_ACCOUNT:
+            coordinator = FranklinWHCoordinator(
+                hass=hass,
+                username=username,
+                password=password,
+            )
+
+        elif sub.subentry_type == TYPE_GATEWAY:
+            gateway_id = sub.unique_id
+            direct_host = entry.options.get(gateway_id)
+            # Create coordinator
+            coordinator = FranklinWHCoordinator(
+                hass=hass,
+                username=username,
+                password=password,
+                gateway_id=gateway_id,
+                direct_host=direct_host,
+            )
+
+        else:
+            raise ValueError(f"Unknown subentry type: {sub.subentry_type}")
 
         # Fetch initial data
         try:
@@ -63,7 +77,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as err:
             coordinator.logger.exception("Error setting up FranklinWH")
             raise ConfigEntryNotReady from err
-        coordinators[gateway_id] = coordinator
+        coordinators[sub.unique_id] = coordinator
 
     # Store coordinator
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinators
@@ -72,6 +86,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Register services
+    # TODO: these bind to the last coordinator in the loop, but mostly only one account and gateway anyway.
     async def handle_get_messages(call: ServiceCall) -> ServiceResponse:
         """Handle the get_messages service call."""
         count = call.data.get("count", 5)

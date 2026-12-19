@@ -2,8 +2,9 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from typing import Any, override
 
-from franklinwh import AccessoryType, RunStatus, Stats
+from franklinwh import AccessoryType, RunStatus
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -11,14 +12,14 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MANUFACTURER, MODEL
+from .const import DOMAIN, MANUFACTURER, MODEL, TYPE_ACCOUNT, TYPE_GATEWAY
 from .coordinator import FranklinWHCoordinator
 
 
@@ -26,7 +27,10 @@ from .coordinator import FranklinWHCoordinator
 class FranklinWHSensorEntityDescription(SensorEntityDescription):
     """Describes FranklinWH sensor entity."""
 
-    value_fn: Callable[[Stats], float | int | None] | None = None
+    # key in coordinator.data to get the relevant data
+    data_key: str = "stats"
+    # extract the relevant data from coordinator.data.${data_key}
+    value_fn: Callable[[Any], float | int | None] | None = None
 
 
 GENERIC_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
@@ -136,6 +140,7 @@ MESSAGE_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         key="unread_messages",
         name="Unread Messages",
         state_class=SensorStateClass.MEASUREMENT,
+        data_key="messages",
         value_fn=lambda messages: messages.unread,
     ),
 )
@@ -164,6 +169,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[1].power,
     ),
     FranklinWHSensorEntityDescription(
@@ -172,6 +178,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[1].export_energy,
     ),
     FranklinWHSensorEntityDescription(
@@ -180,6 +187,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[2].power,
     ),
     FranklinWHSensorEntityDescription(
@@ -188,6 +196,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[2].export_energy,
     ),
     FranklinWHSensorEntityDescription(
@@ -196,6 +205,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[3].power,
     ),
     FranklinWHSensorEntityDescription(
@@ -204,6 +214,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[3].export_energy,
     ),
     FranklinWHSensorEntityDescription(
@@ -212,6 +223,7 @@ SMART_CIRCUITS_SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        data_key="smart_circuits",
         value_fn=lambda sc: sc.circuits[3].import_energy,
     ),
 )
@@ -232,50 +244,59 @@ async def async_setup_entry(
         def _entities(
             coordinator: FranklinWHCoordinator,
             descriptions: Iterable[FranklinWHSensorEntityDescription],
+            sub: ConfigSubentry,
             cls: type[FranklinWHSensorEntity] = FranklinWHSensorEntity,
         ) -> Iterator[FranklinWHSensorEntity]:
             for description in descriptions:
-                yield cls(coordinator, description, entry)
+                yield cls(coordinator, description, entry, sub)
 
-        entities = list(_entities(coordinator, GENERIC_SENSORS))
-        entities.append(FranklinWHBatterySensorEntity(coordinator, entry))
-        entities.extend(
-            _entities(coordinator, MESSAGE_SENSORS, FranklinWHMessageSensorEntity)
-        )
-
-        accessories = await coordinator.client.get_accessories()
-        coordinator.logger.debug("Accessories: %s", accessories)
-
-        for accessory in accessories:
-            try:
-                match accessory["accessoryType"]:
-                    case AccessoryType.GENERATOR_MODULE.id:
-                        entities.extend(_entities(coordinator, GENERATOR_SENSORS))
-                    case AccessoryType.SMART_CIRCUITS_MODULE.id:
-                        coordinator.enable("smart_circuits")
-                        sc = await coordinator.client.get_smart_circuits_enhanced()
-                        for c in SMART_CIRCUITS_SENSORS:
-                            if c.key.startswith("v2l_"):
-                                c = replace(
-                                    c, name=c.name.format(name=sc.circuits[3].name)
-                                )
-                            elif "_2_" in c.key:
-                                if sc.merged:
-                                    continue  # Skip second circuit sensors if merged
-                                c = replace(
-                                    c, name=c.name.format(name=sc.circuits[2].name)
-                                )
-                            elif "_1_" in c.key:
-                                c = replace(
-                                    c, name=c.name.format(name=sc.circuits[1].name)
-                                )
-                            entities.append(
-                                FranklinWHCircuitSensorEntity(coordinator, c, entry)
-                            )
-            except KeyError as err:
-                coordinator.logger.error(
-                    "Expected key 'accessoryType' not found: %s", err
+        if sub.subentry_type == TYPE_ACCOUNT:
+            coordinator.enable("messages")
+            entities = list(
+                _entities(
+                    coordinator, MESSAGE_SENSORS, sub, FranklinWHMessageSensorEntity
                 )
+            )
+
+        elif sub.subentry_type == TYPE_GATEWAY:
+            entities = list(_entities(coordinator, GENERIC_SENSORS, sub))
+            entities.append(FranklinWHBatterySensorEntity(coordinator, entry, sub))
+
+            accessories = await coordinator.client.get_accessories()
+            coordinator.logger.debug("Accessories: %s", accessories)
+
+            for accessory in accessories:
+                try:
+                    match accessory["accessoryType"]:
+                        case AccessoryType.GENERATOR_MODULE.id:
+                            entities.extend(
+                                _entities(coordinator, GENERATOR_SENSORS, sub)
+                            )
+                        case AccessoryType.SMART_CIRCUITS_MODULE.id:
+                            coordinator.enable("smart_circuits")
+                            sc = await coordinator.client.get_smart_circuits_enhanced()
+                            for c in SMART_CIRCUITS_SENSORS:
+                                if c.key.startswith("v2l_"):
+                                    c = replace(
+                                        c, name=c.name.format(name=sc.circuits[3].name)
+                                    )
+                                elif "_2_" in c.key:
+                                    if sc.merged:
+                                        continue  # Skip second circuit sensors if merged
+                                    c = replace(
+                                        c, name=c.name.format(name=sc.circuits[2].name)
+                                    )
+                                elif "_1_" in c.key:
+                                    c = replace(
+                                        c, name=c.name.format(name=sc.circuits[1].name)
+                                    )
+                                entities.append(
+                                    FranklinWHSensorEntity(coordinator, c, entry, sub)
+                                )
+                except KeyError as err:
+                    coordinator.logger.error(
+                        "Expected key 'accessoryType' not found: %s", err
+                    )
 
         async_add_entities(entities, config_subentry_id=subentry_id)
 
@@ -291,50 +312,46 @@ class FranklinWHSensorEntity(CoordinatorEntity[FranklinWHCoordinator], SensorEnt
         coordinator: FranklinWHCoordinator,
         description: FranklinWHSensorEntityDescription,
         entry: ConfigEntry,
+        sub: ConfigSubentry,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
 
-        gateway_id = coordinator.client.gateway
-
         # Set unique ID
-        self._attr_unique_id = f"{gateway_id}_{description.key}"
+        self._attr_unique_id = f"{sub.unique_id}_{description.key}"
 
         # Set device info
+        name = (
+            f"FranklinWH {sub.unique_id[-6:]}"
+            if sub.subentry_type == TYPE_GATEWAY
+            else sub.unique_id
+        )
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, gateway_id)},
-            name=f"FranklinWH {gateway_id[-6:]}",
+            identifiers={(DOMAIN, sub.unique_id)},
+            name=name,
             manufacturer=MANUFACTURER,
             model=MODEL,
             sw_version=entry.data.get("sw_version"),
         )
 
-    @property
-    def native_value(self) -> float | int | None:
-        """Return the state of the sensor."""
-        if (
-            self.entity_description.value_fn is None
-            or self.coordinator.data is None
-            or self.coordinator.data.stats is None
-        ):
-            return None
-
-        try:
-            return self.entity_description.value_fn(self.coordinator.data.stats)
-        except (AttributeError, TypeError, KeyError) as err:
-            self.coordinator.logger.debug(
-                "Error getting value for %s: %s", self.entity_description.key, err
-            )
-            return None
-
+    @override
     @property
     def available(self) -> bool:
         """Return if entity is available."""
         return (
             super().available
-            and self.coordinator.data is not None
-            and self.coordinator.data.stats is not None
+            and self.coordinator.data
+            and getattr(self.coordinator.data, self.entity_description.data_key)
+            is not None
+        )
+
+    @override
+    @property
+    def native_value(self) -> float | int | None:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(
+            getattr(self.coordinator.data, self.entity_description.data_key)
         )
 
 
@@ -345,6 +362,7 @@ class FranklinWHBatterySensorEntity(FranklinWHSensorEntity):
         self,
         coordinator: FranklinWHCoordinator,
         entry: ConfigEntry,
+        sub: ConfigSubentry,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(
@@ -357,8 +375,10 @@ class FranklinWHBatterySensorEntity(FranklinWHSensorEntity):
                 value_fn=lambda stats: stats.current.run_status.title,
             ),
             entry,
+            sub,
         )
 
+    @override
     @property
     def icon(self) -> str:
         """Return the entity's icon."""
@@ -373,67 +393,10 @@ class FranklinWHBatterySensorEntity(FranklinWHSensorEntity):
                 return "mdi:battery-alert"
 
 
-class FranklinWHCircuitSensorEntity(FranklinWHSensorEntity):
-    """Representation of a FranklinWH smart circuit sensor."""
-
-    @property
-    def native_value(self) -> float | int | None:
-        """Return the state of the sensor."""
-        if (
-            self.entity_description.value_fn is None
-            or self.coordinator.data is None
-            or self.coordinator.data.smart_circuits is None
-        ):
-            return None
-
-        try:
-            return self.entity_description.value_fn(
-                self.coordinator.data.smart_circuits
-            )
-        except (AttributeError, TypeError, KeyError) as err:
-            self.coordinator.logger.debug(
-                "Error getting value for %s: %s", self.entity_description.key, err
-            )
-            return None
-
-
 class FranklinWHMessageSensorEntity(FranklinWHSensorEntity):
     """Representation of a FranklinWH message sensor."""
 
-    def __init__(
-        self,
-        coordinator: FranklinWHCoordinator,
-        description: FranklinWHSensorEntityDescription,
-        entry: ConfigEntry,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, description, entry)
-
-        # Override unique ID
-        self._attr_unique_id = description.key
-
-        # Override device info
-        self._attr_device_info["identifiers"] = {(DOMAIN)}
-        self._attr_device_info["name"] = "FranklinWH"
-
-    @property
-    def native_value(self) -> float | int | None:
-        """Return the state of the sensor."""
-        if (
-            self.entity_description.value_fn is None
-            or self.coordinator.data is None
-            or self.coordinator.data.messages is None
-        ):
-            return None
-
-        try:
-            return self.entity_description.value_fn(self.coordinator.data.messages)
-        except (AttributeError, TypeError, KeyError) as err:
-            self.coordinator.logger.debug(
-                "Error getting value for %s: %s", self.entity_description.key, err
-            )
-            return None
-
+    @override
     @property
     def icon(self) -> str:
         """Return the entity's icon."""

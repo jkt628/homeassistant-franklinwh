@@ -12,7 +12,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MANUFACTURER, MODEL
+from .const import DOMAIN, MANUFACTURER, MODEL, TYPE_GATEWAY
 from .coordinator import FranklinWHCoordinator
 
 
@@ -25,6 +25,8 @@ async def async_setup_entry(
     coordinators: dict[str, FranklinWHCoordinator] = hass.data[DOMAIN][entry.entry_id]
 
     for subentry_id, sub in entry.subentries.items():
+        if sub.subentry_type != TYPE_GATEWAY:
+            continue
         assert sub.unique_id is not None
         coordinator = coordinators[sub.unique_id]
         entities: list[SwitchEntity] = [GridSwitch(coordinator, entry)]

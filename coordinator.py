@@ -46,7 +46,7 @@ class FranklinWHData:
 class FranklinWHCoordinator(DataUpdateCoordinator[FranklinWHData]):
     """Fetch FranklinWH data.
 
-    This class always produces stats, mode and optionally other attributes when enabled.
+    This class produces named attributes when enabled.
     """
 
     _data: Final = {
@@ -70,7 +70,7 @@ class FranklinWHCoordinator(DataUpdateCoordinator[FranklinWHData]):
         hass: HomeAssistant,
         username: str,
         password: str,
-        gateway_id: str,
+        gateway_id: str = "",
         direct_host: str | None = None,
         max_failures: int = 3,
     ) -> None:
@@ -136,7 +136,10 @@ class FranklinWHCoordinator(DataUpdateCoordinator[FranklinWHData]):
                     )
                 except Exception as err:
                     raise UpdateFailed(f"Failed to initialize client: {err}") from err
-                self.enable("stats", "messages", "mode")
+                if self.gateway_id:
+                    self.enable("stats", "mode")
+                else:
+                    self.enable("messages")
 
     async def _async_update_data(self) -> FranklinWHData:
         """Fetch data from FranklinWH API."""

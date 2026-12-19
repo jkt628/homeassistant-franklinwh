@@ -10,7 +10,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MANUFACTURER, MODEL
+from .const import DOMAIN, MANUFACTURER, MODEL, TYPE_GATEWAY
 from .coordinator import FranklinWHCoordinator
 
 
@@ -31,6 +31,8 @@ class ModeEnabledEntity(CoordinatorEntity[FranklinWHCoordinator], Entity):
             entry.entry_id
         ]
         for subentry_id, sub in entry.subentries.items():
+            if sub.subentry_type != TYPE_GATEWAY:
+                continue
             assert sub.unique_id is not None
             coordinator = coordinators[sub.unique_id]
             coordinator.enable("mode")

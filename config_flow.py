@@ -18,7 +18,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 import homeassistant.helpers.config_validation as cv
 
-from .const import CONF_GATEWAY_ID, CONF_SCAN_LOCAL_NETWORKS, DOMAIN, MANUFACTURER
+from .const import (
+    CONF_GATEWAY_ID,
+    CONF_SCAN_LOCAL_NETWORKS,
+    DOMAIN,
+    MANUFACTURER,
+    TYPE_ACCOUNT,
+    TYPE_GATEWAY,
+)
 from .utils import get_client
 
 _LOGGER = logging.getLogger(DOMAIN)
@@ -110,7 +117,15 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=user_input,
                     subentries=[
                         {
-                            "subentry_type": "gateway",
+                            "subentry_type": TYPE_ACCOUNT,
+                            "data": {CONF_USERNAME: user_input[CONF_USERNAME]},
+                            "title": user_input[CONF_USERNAME],
+                            CONF_UNIQUE_ID: user_input[CONF_USERNAME],
+                        }
+                    ]
+                    + [
+                        {
+                            "subentry_type": TYPE_GATEWAY,
                             "data": entry,
                             "title": entry["title"],
                             CONF_UNIQUE_ID: entry[CONF_GATEWAY_ID],
@@ -244,6 +259,8 @@ class FranklinWHOptionsFlow(OptionsFlowWithReload):
         )
         description_placeholders = {}
         for sub in self.config_entry.subentries.values():
+            if sub.subentry_type != TYPE_GATEWAY:
+                continue
             gateway_id = sub.unique_id
             description = f"Direct Connect IP Address for {gateway_id}"
             data_schema = data_schema.extend(

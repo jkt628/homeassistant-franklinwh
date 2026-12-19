@@ -7,6 +7,8 @@ DOMAIN: Final = "franklin_wh"
 # Configuration
 CONF_GATEWAY_ID: Final = "gateway_id"
 CONF_SCAN_LOCAL_NETWORKS: Final = "scan_local_networks"
+TYPE_ACCOUNT: Final = "account"
+TYPE_GATEWAY: Final = "gateway"
 
 # Default values
 DEFAULT_NAME: Final = "FranklinWH"
