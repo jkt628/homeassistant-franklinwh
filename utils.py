@@ -2,15 +2,19 @@
 
 import franklinwh
 import franklinwh_direct_or_cloud
-import httpx2 as httpx
+import httpx2
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.httpx_client import (
     SSL_ALPN_HTTP11_HTTP2,
     create_async_httpx_client,
 )
+from homeassistant.util.hass_dict import HassKey
 
+from .const import DOMAIN
 from .data import MessageStats
+
+_HTTPX_CLIENT: HassKey[httpx2.AsyncClient] = HassKey(f"{DOMAIN}_httpx_client")
 
 
 class MessageStatsClient(franklinwh_direct_or_cloud.Client):
@@ -34,10 +38,13 @@ async def get_client(
 ) -> tuple[franklinwh.TokenFetcher, MessageStatsClient]:
     """Create a franklinwh TokenFetcher and Client."""
 
-    def _get_client() -> httpx.AsyncClient:
-        return create_async_httpx_client(hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2)
-
-    franklinwh.HttpClientFactory.set_client_factory(_get_client)
+    if (http_client := hass.data.get(_HTTPX_CLIENT)) is None:
+        http_client = hass.data[_HTTPX_CLIENT] = create_async_httpx_client(
+            hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2
+        )
+    # Resetting the factory discards the library's shared client, so only do it for a new hass.
+    if franklinwh.HttpClientFactory.client is not http_client:
+        franklinwh.HttpClientFactory.set_client_factory(lambda: http_client)
     token_fetcher = franklinwh.TokenFetcher(username, password)
     client = MessageStatsClient(token_fetcher, gateway_id, direct_connect_host=direct_connect_host)
     await client.refresh_token()
